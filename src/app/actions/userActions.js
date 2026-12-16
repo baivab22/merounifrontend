@@ -41,7 +41,7 @@ export async function getUsers(page = 1, token) {
 
 export async function createUser(formData) {
   try {
-    const response = await fetch(
+    const response = await authFetch(
       `${process.env.baseUrl}/auth/register`,
       {
         method: 'POST',
@@ -51,6 +51,11 @@ export async function createUser(formData) {
         body: JSON.stringify(formData)
       }
     )
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}))
+      throw new Error(errorData.message || 'Failed to create user')
+    }
 
     return await response.json()
   } catch (error) {

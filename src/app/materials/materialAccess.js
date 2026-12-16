@@ -2,12 +2,14 @@
 export const getMaterialFileUrl = (material) =>
   material?.file_url || material?.file || ''
 
-// A premium material is only openable when the API has explicitly unlocked it
-// for the current viewer (`is_locked === false`) AND returned a file URL.
-// Everything else — no lock flag, a locked flag, or a missing URL — is treated
-// as locked, so premium files can never be opened by accident.
-export const isMaterialLocked = (material) => {
+// A premium material is only openable when the viewer is signed in and the API
+// has explicitly unlocked it for them (`is_locked === false`) AND returned a
+// file URL. Everything else — logged out, no lock flag, a locked flag, or a
+// missing URL — is treated as locked, so premium files can never be opened by
+// accident.
+export const isMaterialLocked = (material, { isLoggedIn = true } = {}) => {
   if (!material?.is_premium) return false
+  if (!isLoggedIn) return true
   return material.is_locked !== false || !getMaterialFileUrl(material)
 }
 

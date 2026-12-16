@@ -1,14 +1,16 @@
 'use client'
 import React, { useState } from 'react'
+import { useSelector } from 'react-redux'
 import { FaDownload, FaEye, FaFileAlt } from 'react-icons/fa'
 import { Loader2, Lock, Crown } from 'lucide-react'
 import { getMaterialFileUrl, getMaterialOpenUrl, isMaterialLocked } from '../materialAccess'
 
 const MaterialItem = ({ material }) => {
   const [downloading, setDownloading] = useState(false)
+  const user = useSelector((state) => state.user?.data)
 
   const fileUrl = getMaterialFileUrl(material)
-  const isLocked = isMaterialLocked(material)
+  const isLocked = isMaterialLocked(material, { isLoggedIn: Boolean(user) })
 
   const handleDownload = async (e) => {
     e.preventDefault()

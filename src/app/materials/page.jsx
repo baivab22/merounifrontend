@@ -37,7 +37,7 @@ const MaterialRow = ({ material }) => {
   const isStudent = role?.student === true
 
   const fileUrl = getMaterialFileUrl(material)
-  const locked = isMaterialLocked(material)
+  const locked = isMaterialLocked(material, { isLoggedIn: Boolean(user) })
 
   const [isHearted, setIsHearted] = useState(material.is_hearted)
   const [heartsCount, setHeartsCount] = useState(material.hearts_count || 0)
