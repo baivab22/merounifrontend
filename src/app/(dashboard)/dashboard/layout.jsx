@@ -4,15 +4,31 @@ import useAuthGuard from '@/hooks/useAuthGuard'
 import { destr } from 'destr'
 import Image from 'next/image'
 import Link from 'next/link'
-import { useMemo, useState } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
+import { useEffect, useMemo, useState } from 'react'
 import { FaChevronLeft, FaChevronRight } from 'react-icons/fa'
 import { useSelector } from 'react-redux'
 import AdminNavbar from '../../../ui/molecules/AdminNavbar'
 import Menu from '../../../ui/molecules/Menu'
 import Loading from '../../../ui/molecules/Loading'
+import { DASHBOARD_ROUTE, isDashboardRouteAllowed, normalizeRoles } from '@/config/dashboardAccess'
+import { decodeJwt } from 'jose'
+
+function getRolesFromToken() {
+  try {
+    const token = localStorage.getItem('access_token')
+    if (!token) return []
+    const decoded = decodeJwt(token)
+    return normalizeRoles(decoded?.data?.role)
+  } catch {
+    return []
+  }
+}
 
 export default function DashboardLayout({ children }) {
   const { isBooted, isAuthenticated } = useAuthGuard()
+  const router = useRouter()
+  const pathname = usePathname()
   const [isCollapsed, setIsCollapsed] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
 
@@ -23,13 +39,25 @@ export default function DashboardLayout({ children }) {
     return parsed
   }, [rawRole])
 
-  // if ( role is empty, logout ), dleete all the localStorage and cookies
-  if (Object.keys(role).length === 0) {
-    localStorage.clear()
-    return null // Will redirect via useAuthGuard
-  }
+  // Prefer Redux role; fall back to the JWT so a rehydration hiccup doesn't block legit users.
+  const roles = useMemo(() => {
+    const fromStore = normalizeRoles(role)
+    if (fromStore.length > 0) return fromStore
+    return getRolesFromToken()
+  }, [role])
 
-  const isAdmin = !!role?.admin
+  const isRouteAllowed = useMemo(() => {
+    if (roles.length === 0) return false
+    return isDashboardRouteAllowed(pathname, roles)
+  }, [pathname, roles])
+
+  // Defense-in-depth: never render a dashboard page the current role cannot access.
+  useEffect(() => {
+    if (!isBooted || !isAuthenticated) return
+    if (!isRouteAllowed) {
+      router.replace(DASHBOARD_ROUTE)
+    }
+  }, [isBooted, isAuthenticated, isRouteAllowed, router])
 
   const toggleSidebar = () => {
     setIsCollapsed(!isCollapsed)
@@ -43,6 +71,11 @@ export default function DashboardLayout({ children }) {
   // Only show dashboard content if authenticated
   if (!isAuthenticated) {
     return null // Will redirect via useAuthGuard
+  }
+
+  // Block rendering while redirecting an unauthorized role (e.g. student -> /dashboard/users).
+  if (!isRouteAllowed) {
+    return <Loading />
   }
 
   return (
