@@ -14,7 +14,7 @@ import {
 import { usePageHeading } from '@/contexts/PageHeadingContext'
 import Table from '@/ui/shadcn/DataTable'
 import { Button } from '@/ui/shadcn/button'
-import { Search, X, Filter, ChevronDown, Edit2, Trash2 } from 'lucide-react'
+import { Search, X, Filter, ChevronDown, Edit2, Trash2, Download } from 'lucide-react'
 import SearchSelectCreate from '@/ui/shadcn/search-select-create'
 import { Select } from '@/ui/shadcn/select'
 import { Label } from '@/ui/shadcn/label'
@@ -28,6 +28,7 @@ const ReferralsPage = () => {
   const { setHeading } = usePageHeading()
   const [referrals, setReferrals] = useState([])
   const [allReferrals, setAllReferrals] = useState([])
+  const [selectedReferrals, setSelectedReferrals] = useState({})
   const [tableLoading, setTableLoading] = useState(true)
   const [error, setError] = useState(null)
   const [updatingId, setUpdatingId] = useState(null)
@@ -199,7 +200,7 @@ const ReferralsPage = () => {
     }
 
     setReferrals(filtered)
-  }, [searchQuery, statusFilter, allReferrals])
+  }, [searchQuery, statusFilter, selectedCollege, allReferrals])
 
   // Close dropdowns when clicking outside
   useEffect(() => {
@@ -255,6 +256,11 @@ const ReferralsPage = () => {
       setAllReferrals((prev) =>
         prev.map((ref) => ref.id === selectedReferral.id ? updatedItem : ref)
       )
+      setSelectedReferrals((prev) =>
+        prev[selectedReferral.id]
+          ? { ...prev, [selectedReferral.id]: updatedItem }
+          : prev
+      )
 
       toast({
         title: 'Success',
@@ -286,6 +292,11 @@ const ReferralsPage = () => {
       setDeletingId(referralToDelete)
       await deleteReferral(referralToDelete)
       setAllReferrals((prev) => prev.filter((ref) => ref.id !== referralToDelete))
+      setSelectedReferrals((prev) => {
+        const next = { ...prev }
+        delete next[referralToDelete]
+        return next
+      })
       toast({
         title: 'Success',
         description: 'Referral deleted successfully'
@@ -317,8 +328,114 @@ const ReferralsPage = () => {
     setStatusSearchTerm('')
   }
 
+  const exportSelectedReferrals = () => {
+    const csvColumns = [
+      ['Referral ID', (referral) => referral.id],
+      ['Student Name', (referral) => referral.student_name],
+      ['Student Email', (referral) => referral.student_email],
+      ['Student Phone', (referral) => referral.student_phone_no],
+      ['College', (referral) => referral.referralCollege?.name],
+      ['Program', (referral) => referral.program?.title || referral.course?.title],
+      ['Referred By', (referral) => {
+        const agent = referral.referralAgent || referral.referralConsultancy
+        return agent
+          ? `${agent.firstName || ''} ${agent.middleName || ''} ${agent.lastName || ''}`.trim()
+          : ''
+      }],
+      ['Application Type', (referral) => referral.application_type],
+      ['Status', (referral) => referral.status],
+      ['Remarks', (referral) => referral.remarks],
+      ['Applied At', (referral) => referral.createdAt]
+    ]
+    const selected = Object.values(selectedReferrals)
+    const escapeCsvValue = (value) => {
+      const text = value == null ? '' : String(value)
+      const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text
+      return `"${safeText.replaceAll('"', '""')}"`
+    }
+    const csv = [
+      csvColumns.map(([header]) => escapeCsvValue(header)).join(','),
+      ...selected.map((referral) =>
+        csvColumns.map(([, getValue]) => escapeCsvValue(getValue(referral))).join(',')
+      )
+    ].join('\r\n')
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'referrals.csv'
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    window.URL.revokeObjectURL(url)
+  }
+
   const columns = useMemo(() => {
-    const cols = [
+    const cols = []
+
+    if (!isStudent) {
+      cols.push({
+        id: 'selection',
+        header: () => {
+          const allVisibleSelected =
+            referrals.length > 0 &&
+            referrals.every((referral) => selectedReferrals[referral.id])
+          const someVisibleSelected = referrals.some(
+            (referral) => selectedReferrals[referral.id]
+          )
+
+          return (
+            <input
+              type='checkbox'
+              aria-label='Select all referrals on this page'
+              checked={allVisibleSelected}
+              ref={(input) => {
+                if (input) input.indeterminate = someVisibleSelected && !allVisibleSelected
+              }}
+              onClick={(event) => event.stopPropagation()}
+              onChange={(event) => {
+                const isChecked = event.target.checked
+                setSelectedReferrals((prev) => {
+                  const next = { ...prev }
+                  referrals.forEach((referral) => {
+                    if (isChecked) {
+                      next[referral.id] = referral
+                    } else {
+                      delete next[referral.id]
+                    }
+                  })
+                  return next
+                })
+              }}
+              className='h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500'
+            />
+          )
+        },
+        cell: ({ row }) => (
+          <input
+            type='checkbox'
+            aria-label={`Select referral ${row.original.id}`}
+            checked={Boolean(selectedReferrals[row.original.id])}
+            onClick={(event) => event.stopPropagation()}
+            onChange={(event) => {
+              const referral = row.original
+              const isChecked = event.target.checked
+              setSelectedReferrals((prev) => {
+                if (!isChecked) {
+                  const next = { ...prev }
+                  delete next[referral.id]
+                  return next
+                }
+                return { ...prev, [referral.id]: referral }
+              })
+            }}
+            className='h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500'
+          />
+        )
+      })
+    }
+
+    cols.push(
       {
         header: 'S.N.',
         accessorKey: 'id',
@@ -350,7 +467,7 @@ const ReferralsPage = () => {
           </div>
         )
       }
-    ]
+    )
 
     if (!isInstitution) {
       cols.push(
@@ -457,7 +574,7 @@ const ReferralsPage = () => {
     }
 
     return cols
-  }, [isInstitution, isStudent])
+  }, [isInstitution, isStudent, referrals, selectedReferrals])
 
   const hasActiveFilters = searchQuery || statusFilter || selectedCollege
 
@@ -477,6 +594,18 @@ const ReferralsPage = () => {
           />
 
           <div className="flex flex-wrap gap-4">
+            {!isStudent && (
+              <Button
+                variant='outline'
+                onClick={exportSelectedReferrals}
+                disabled={Object.keys(selectedReferrals).length === 0}
+                className='h-[42px] gap-2'
+              >
+                <Download className='h-4 w-4' />
+                Export selected ({Object.keys(selectedReferrals).length})
+              </Button>
+            )}
+
             {/* Status Filter */}
             <div className='relative min-w-[180px]' ref={statusDropdownRef}>
               <Filter className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 z-10' />
