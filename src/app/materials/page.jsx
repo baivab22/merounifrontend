@@ -19,6 +19,30 @@ import { useToast } from '@/hooks/use-toast'
 
 // --- Components ---
 
+const RESOURCE_LABELS = {
+  SYLLABUS: 'Syllabus',
+  NOTES: 'Chapter Notes',
+  MODEL_QUESTION: 'Model Question',
+  PAST_PAPER: 'Past Paper',
+  OTHER: 'Other'
+}
+
+const ResourceBadge = ({ type }) => {
+  const label = RESOURCE_LABELS[type] || 'Notes'
+  const styles = {
+    SYLLABUS: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    NOTES: 'bg-sky-50 text-sky-700 border-sky-200',
+    MODEL_QUESTION: 'bg-amber-50 text-amber-700 border-amber-200',
+    PAST_PAPER: 'bg-rose-50 text-rose-700 border-rose-200',
+    OTHER: 'bg-gray-50 text-gray-600 border-gray-200'
+  }
+  return (
+    <span className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide border shrink-0 ${styles[type] || styles.OTHER}`}>
+      {label}
+    </span>
+  )
+}
+
 const MaterialRow = ({ material }) => {
   const { toast } = useToast()
   const user = useSelector((state) => state.user?.data)
@@ -117,10 +141,11 @@ const MaterialRow = ({ material }) => {
           <File className="w-4 h-4" />
         </div>
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <h4 className="text-sm font-bold text-gray-800 group-hover:text-[#0A70A7] transition-colors">
               {material.title}
             </h4>
+            <ResourceBadge type={material.resource_type} />
             {material.is_premium && (
               <span
                 className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide border shrink-0 ${
@@ -188,15 +213,42 @@ const MaterialRow = ({ material }) => {
   )
 }
 
-const SubjectAccordion = ({ subject, isExpanded, onToggle }) => {
+const RESOURCE_ORDER = ['SYLLABUS', 'NOTES', 'MODEL_QUESTION', 'PAST_PAPER', 'OTHER']
+
+const SubjectAccordion = ({ subject, isExpanded: controlledExpanded, onToggle, depth = 0 }) => {
+  const [internalExpanded, setInternalExpanded] = useState(false)
+  const isControlled = typeof controlledExpanded === 'boolean' && typeof onToggle === 'function'
+  const isExpanded = isControlled ? controlledExpanded : internalExpanded
+  const handleToggle = isControlled ? onToggle : () => setInternalExpanded((v) => !v)
+
   // Materials arrive already filtered by the backend for the selected
   // Free/Premium tab as part of the hierarchy response.
   const materials = subject.materials || []
+  const hasChildren = (subject.subcategories?.length || 0) > 0
+
+  const grouped = useMemo(() => {
+    const buckets = {}
+    for (const m of materials) {
+      const key = m.resource_type || 'NOTES'
+      if (!buckets[key]) buckets[key] = []
+      buckets[key].push(m)
+    }
+    const ordered = []
+    for (const k of RESOURCE_ORDER) {
+      if (buckets[k]?.length) ordered.push([k, buckets[k]])
+    }
+    for (const k of Object.keys(buckets)) {
+      if (!RESOURCE_ORDER.includes(k) && buckets[k].length) ordered.push([k, buckets[k]])
+    }
+    return ordered
+  }, [materials])
+
+  const totalCount = (subject.materials_count || 0) + (subject.subcategories || []).reduce((a, s) => a + (s.materials_count || 0) + (s.subcategories || []).reduce((b, c) => b + (c.materials_count || 0), 0), 0)
 
   return (
     <div className="mb-1">
       <button
-        onClick={onToggle}
+        onClick={handleToggle}
         className="w-full flex items-center justify-between p-3 rounded-xl hover:bg-gray-50 transition-colors group"
       >
         <div className="flex items-center gap-3 text-left">
@@ -209,13 +261,13 @@ const SubjectAccordion = ({ subject, isExpanded, onToggle }) => {
           <div>
             <h4 className="text-sm font-bold text-gray-700 tracking-tight group-hover:text-[#0A70A7] transition-colors">{subject.title}</h4>
             <p className="text-[10px] font-medium text-gray-400">
-              {subject.materials_count || 0} notes available
+              {hasChildren ? `${subject.subcategories.length} section${subject.subcategories.length === 1 ? '' : 's'}` : `${subject.materials_count || 0} resources`}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
           <div className="px-2 py-0.5 rounded-md bg-blue-50 text-[#0A70A7] text-[10px] font-bold border border-blue-100/50">
-            {subject.materials_count || 0}
+            {hasChildren ? (subject.subcategories.length) : (subject.materials_count || 0)}
           </div>
         </div>
       </button>
@@ -229,11 +281,27 @@ const SubjectAccordion = ({ subject, isExpanded, onToggle }) => {
             className="overflow-hidden"
           >
             <div className="pl-12 pr-2 pt-1 pb-3 border-l-2 border-dashed border-gray-100 ml-7">
-              {materials.length > 0 ? (
-                materials.map((m) => <MaterialRow key={m.id} material={m} />)
-              ) : (
-                <p className="text-gray-400 text-[11px] italic py-2">No materials found.</p>
+              {hasChildren && (
+                <div className="space-y-1 mb-2">
+                  {subject.subcategories.map((child) => (
+                    <SubjectAccordion key={child.id} subject={child} depth={depth + 1} />
+                  ))}
+                </div>
               )}
+              {materials.length > 0 ? (
+                grouped.map(([type, items]) => (
+                  <div key={type} className="mb-3 last:mb-0">
+                    <div className="flex items-center gap-2 mb-1.5 mt-1">
+                      <ResourceBadge type={type} />
+                      <span className="text-[10px] font-semibold text-gray-400">{items.length}</span>
+                      <div className="h-px bg-gray-100 flex-1" />
+                    </div>
+                    {items.map((m) => <MaterialRow key={m.id} material={m} />)}
+                  </div>
+                ))
+              ) : (!hasChildren && (
+                <p className="text-gray-400 text-[11px] italic py-2">No materials found.</p>
+              ))}
             </div>
           </motion.div>
         )}
@@ -249,9 +317,12 @@ const ClassAccordion = ({ classItem, isExpanded, onToggle }) => {
     setExpandedSubject(expandedSubject === id ? null : id)
   }
 
-  const totalNotes = useMemo(() => {
-    return classItem.subcategories?.reduce((acc, sub) => acc + (sub.materials_count || 0), 0) || 0
-  }, [classItem.subcategories])
+  const countMaterialsDeep = (node) => {
+    const own = node.materials_count || (node.materials?.length || 0)
+    const children = (node.subcategories || []).reduce((acc, s) => acc + countMaterialsDeep(s), 0)
+    return own + children
+  }
+  const totalNotes = useMemo(() => countMaterialsDeep(classItem), [classItem])
 
   return (
     <div className="mb-4 bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
@@ -271,7 +342,7 @@ const ClassAccordion = ({ classItem, isExpanded, onToggle }) => {
           <div>
             <h3 className="text-base font-bold text-gray-800 tracking-tight group-hover:text-[#0A70A7] transition-colors">{classItem.title}</h3>
             <div className="flex items-center gap-2 mt-1">
-              <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{classItem.subcategories?.length || 0} subjects</span>
+              <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{classItem.subcategories?.length || 0} categories</span>
               <span className="w-0.5 h-0.5 rounded-full bg-gray-300" />
               <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">{totalNotes} resources</span>
             </div>
@@ -346,14 +417,14 @@ const Materials = () => {
   }
 
   // Both tabs fetch a filtered list, so hide classes that ended up with no
-  // materials for the selected tab (e.g. 0 premium materials in the Premium tab).
+  // materials for the selected tab. Check recursively to support deeper nesting
+  // (Level > Course > Semester/Year > Subject).
   const visibleHierarchy = useMemo(() => {
-    const classHasMaterials = (classItem) =>
-      (classItem.materials?.length || 0) > 0 ||
-      (classItem.subcategories || []).some(
-        (sub) => (sub.materials_count || 0) > 0 || (sub.materials?.length || 0) > 0
-      )
-    return hierarchy.filter(classHasMaterials)
+    const nodeHasMaterials = (node) =>
+      (node.materials?.length || 0) > 0 ||
+      (node.materials_count || 0) > 0 ||
+      (node.subcategories || []).some(nodeHasMaterials)
+    return hierarchy.filter(nodeHasMaterials)
   }, [hierarchy, activeTab])
 
   return (
@@ -361,14 +432,17 @@ const Materials = () => {
 
       <main className="max-w-4xl mx-auto px-6 pt-12 pb-24">
         {/* Page Header */}
-        <div className='flex flex-col md:flex-row md:items-end justify-between gap-8 mb-12'>
+        <div className='flex flex-col md:flex-row md:items-end justify-between gap-8 mb-10'>
           <div>
             <div className='relative inline-block mb-3'>
               <h1 className='text-3xl md:text-4xl font-extrabold text-gray-900 tracking-tight'>
-                Materials <span className='text-[#0A6FA7]'>Library</span>
+                Study <span className='text-[#0A6FA7]'>Materials</span>
               </h1>
               <div className='absolute -bottom-2 left-0 w-16 h-1 bg-[#0A6FA7] rounded-full'></div>
             </div>
+            <p className="text-sm text-gray-500 mt-4 max-w-2xl">
+              Browse by level (SLC, +2, Bachelor, Master), then course and semester/year to find subject-wise syllabus, chapter notes, and model questions.
+            </p>
           </div>
         </div>
 

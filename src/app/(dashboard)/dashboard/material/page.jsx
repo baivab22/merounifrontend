@@ -66,6 +66,17 @@ const getFirstLetter = (title) => {
     return title ? title.charAt(0).toUpperCase() : '?'
 }
 
+const RESOURCE_TYPES = [
+    { value: 'SYLLABUS', label: 'Syllabus' },
+    { value: 'NOTES', label: 'Chapter Notes' },
+    { value: 'MODEL_QUESTION', label: 'Model Question' },
+    { value: 'PAST_PAPER', label: 'Past Paper' },
+    { value: 'OTHER', label: 'Other' }
+]
+
+const resourceTypeLabel = (value) =>
+    RESOURCE_TYPES.find((t) => t.value === value)?.label || 'Notes'
+
 // --- COMPONENTS ---
 
 const SortableItem = ({
@@ -133,6 +144,11 @@ const SortableItem = ({
                 <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 min-w-0">
                         <div className="font-bold text-gray-900 truncate">{item.title}</div>
+                        {item.resource_type && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-100 text-[9px] font-bold uppercase tracking-wide shrink-0">
+                                {resourceTypeLabel(item.resource_type)}
+                            </span>
+                        )}
                         {item.is_premium && (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-50 text-violet-600 border border-violet-100 text-[9px] font-bold uppercase tracking-wide shrink-0">
                                 <Crown size={9} />
@@ -242,7 +258,11 @@ export default function MaterialDashboard() {
     const { toast } = useToast()
     const { setHeading } = usePageHeading()
 
-    // State
+    // Hierarchy navigation: path is a stack of drilled-in categories.
+    // When empty, column 1 shows root levels. Drilling into a category pushes it
+    // so column 1 shows that category's children, enabling arbitrary depth
+    // (Level > Course > Semester/Year > Subject ...).
+    const [path, setPath] = useState([])
     const [l1List, setL1List] = useState([])
     const [selectedL1, setSelectedL1] = useState(null)
     const [selectedL2, setSelectedL2] = useState(null)
@@ -270,6 +290,11 @@ export default function MaterialDashboard() {
     const [editingInlineId, setEditingInlineId] = useState(null)
     const [inlineInput, setInlineInput] = useState('')
 
+    const currentRoots = path.length === 0 ? l1List : (path[path.length - 1].subcategories || [])
+    const levelLabel = path.length === 0 ? 'Levels' : 'Sub-categories'
+    const childLabel = path.length === 0 ? 'Courses / Subjects' : 'Sub-categories'
+    const pathTitle = path.length === 0 ? null : path[path.length - 1].title
+
     const {
         register,
         handleSubmit,
@@ -282,7 +307,8 @@ export default function MaterialDashboard() {
             title: '',
             file_url: '',
             description: '',
-            is_premium: false
+            is_premium: false,
+            resource_type: 'NOTES'
         }
     })
 
@@ -345,14 +371,34 @@ export default function MaterialDashboard() {
         }
     }
 
+    const drillInto = (item) => {
+        // Move down one level: make this item's children the new column-1 list.
+        // Keep the parent in path so we can rebuild on refresh by re-fetching.
+        setPath(prev => [...prev, item])
+        setSelectedL1(null)
+        setSelectedL2(null)
+    }
+
+    const drillTo = (index) => {
+        // Navigate to a specific breadcrumb level (-1 = root)
+        if (index < 0) {
+            setPath([])
+        } else {
+            setPath(prev => prev.slice(0, index + 1))
+        }
+        setSelectedL1(null)
+        setSelectedL2(null)
+    }
+
     const onDragStart = (event) => {
         const { active } = event
         setActiveId(active.id)
 
+        const roots = path.length === 0 ? l1List : (path[path.length - 1].subcategories || [])
         let list = []
         let currentType = null
-        if (l1List.some(i => i.id === active.id)) {
-            list = l1List
+        if (roots.some(i => i.id === active.id)) {
+            list = roots
             currentType = 'L1'
         } else if (selectedL1?.subcategories?.some(i => i.id === active.id)) {
             list = selectedL1.subcategories
@@ -381,7 +427,8 @@ export default function MaterialDashboard() {
         let parent_id = null
 
         if (type === 'L1') {
-            list = [...l1List]
+            list = path.length === 0 ? [...l1List] : [...(path[path.length - 1].subcategories || [])]
+            parent_id = path.length === 0 ? null : path[path.length - 1].id
         } else if (type === 'L2') {
             list = [...(selectedL1?.subcategories || [])]
             parent_id = selectedL1.id
@@ -395,11 +442,25 @@ export default function MaterialDashboard() {
         const newList = arrayMove(list, oldIndex, newIndex)
 
         // Optimistic update
-        if (type === 'L1') setL1List(newList)
-        else if (type === 'L2') {
+        if (type === 'L1') {
+            if (path.length === 0) {
+                setL1List(newList)
+            } else {
+                const parent = { ...path[path.length - 1], subcategories: newList }
+                setPath(prev => [...prev.slice(0, -1), parent])
+                const sync = (nodes) => nodes.map(n => n.id === parent.id ? { ...n, subcategories: newList } : { ...n, subcategories: n.subcategories ? sync(n.subcategories) : n.subcategories })
+                setL1List(prev => sync(prev))
+            }
+        } else if (type === 'L2') {
             const updatedL1 = { ...selectedL1, subcategories: newList }
             setSelectedL1(updatedL1)
-            setL1List(prev => prev.map(item => item.id === selectedL1.id ? updatedL1 : item))
+            if (path.length === 0) {
+                setL1List(prev => prev.map(item => item.id === selectedL1.id ? updatedL1 : item))
+            } else {
+                const sync = (nodes) => nodes.map(n => n.id === updatedL1.id ? { ...n, subcategories: newList } : { ...n, subcategories: n.subcategories ? sync(n.subcategories) : n.subcategories })
+                setL1List(prev => sync(prev))
+                setPath(prev => prev.map(n => n.id === updatedL1.id ? { ...n, subcategories: newList } : n))
+            }
         } else if (type === 'L3') {
             setMaterialsBySubject(prev => ({ ...prev, [selectedL2.id]: newList }))
         }
@@ -433,32 +494,46 @@ export default function MaterialDashboard() {
         if (type === 'L1' || type === 'L2') {
             if (!inlineInput.trim()) return
             try {
+                const parentId = type === 'L2' ? selectedL1?.id : (path.length > 0 ? path[path.length - 1].id : null)
                 const res = await authFetch(`${process.env.baseUrl}/category`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         title: inlineInput,
                         type: 'MATERIAL',
-                        parent_id: type === 'L2' ? selectedL1.id : null
+                        parent_id: parentId
                     })
                 })
                 const newItemJson = await res.json()
-                console.log(newItemJson, "WOW");
-                const newItem = newItemJson?.data;
+                const newItem = { ...(newItemJson?.data || newItemJson), subcategories: [] }
 
                 if (type === 'L1') {
-                    setL1List(prev => [...prev, { ...newItem, subcategories: [] }])
+                    if (path.length === 0) {
+                        setL1List(prev => [...prev, newItem])
+                    } else {
+                        const parent = path[path.length - 1]
+                        const updatedParent = { ...parent, subcategories: [...(parent.subcategories || []), newItem] }
+                        setPath(prev => [...prev.slice(0, -1), updatedParent])
+                        const sync = (nodes) => nodes.map(n => n.id === parent.id ? { ...n, subcategories: [...(n.subcategories || []), newItem] } : { ...n, subcategories: n.subcategories ? sync(n.subcategories) : n.subcategories })
+                        setL1List(prev => sync(prev))
+                    }
                     setIsAddingL1(false)
                 } else {
                     const updatedL1 = { ...selectedL1, subcategories: [...(selectedL1.subcategories || []), newItem] }
                     setSelectedL1(updatedL1)
-                    setL1List(prev => prev.map(item => item.id === selectedL1.id ? updatedL1 : item))
+                    if (path.length === 0) {
+                        setL1List(prev => prev.map(item => item.id === selectedL1.id ? updatedL1 : item))
+                    } else {
+                        const sync = (nodes) => nodes.map(n => n.id === updatedL1.id ? { ...n, subcategories: updatedL1.subcategories } : { ...n, subcategories: n.subcategories ? sync(n.subcategories) : n.subcategories })
+                        setL1List(prev => sync(prev))
+                        setPath(prev => prev.map(n => n.id === updatedL1.id ? { ...n, subcategories: updatedL1.subcategories } : n))
+                    }
                     setIsAddingL2(false)
                 }
                 setInlineInput('')
                 toast({
                     title: 'Success',
-                    description: `${type === 'L1' ? 'Class' : 'Subject'} added successfully`
+                    description: `Category added successfully`
                 })
             } catch (error) {
                 console.log(error, "DONDONE")
@@ -486,7 +561,8 @@ export default function MaterialDashboard() {
                 file_url: data.file_url,
                 description: (data.description || '').trim(),
                 category_id: selectedL2.id,
-                is_premium: Boolean(data.is_premium)
+                is_premium: Boolean(data.is_premium),
+                resource_type: data.resource_type || 'NOTES'
             }
             console.log("onMaterialSubmit: Prepared Payload:", payload);
 
@@ -571,7 +647,7 @@ export default function MaterialDashboard() {
             const successStatus = editingItem ? 'updated' : 'added';
             setIsAddingL3(false)
             setEditingItem(null)
-            reset({ title: '', file_url: '', description: '', is_premium: false })
+            reset({ title: '', file_url: '', description: '', is_premium: false, resource_type: 'NOTES' })
             toast({
                 title: 'Success',
                 description: `Material ${successStatus} successfully`
@@ -598,7 +674,15 @@ export default function MaterialDashboard() {
             })
 
             if (deleteType === 'L1') {
-                setL1List(prev => prev.filter(i => i.id !== deleteId))
+                if (path.length === 0) {
+                    setL1List(prev => prev.filter(i => i.id !== deleteId))
+                } else {
+                    const parent = path[path.length - 1]
+                    const updatedParent = { ...parent, subcategories: (parent.subcategories || []).filter(i => i.id !== deleteId) }
+                    setPath(prev => [...prev.slice(0, -1), updatedParent])
+                    const sync = (nodes) => nodes.map(n => n.id === parent.id ? { ...n, subcategories: (n.subcategories || []).filter(i => i.id !== deleteId) } : { ...n, subcategories: n.subcategories ? sync(n.subcategories) : n.subcategories })
+                    setL1List(prev => sync(prev))
+                }
                 if (selectedL1?.id === deleteId) {
                     setSelectedL1(null)
                     setSelectedL2(null)
@@ -608,12 +692,14 @@ export default function MaterialDashboard() {
                     if (!prev) return prev;
                     return { ...prev, subcategories: (prev.subcategories || []).filter(i => i.id !== deleteId) };
                 });
-                setL1List(prev => prev.map(item => {
+                const apply = (nodes) => nodes.map(item => {
                     if (item.id === selectedL1?.id) {
                         return { ...item, subcategories: (item.subcategories || []).filter(i => i.id !== deleteId) };
                     }
-                    return item;
-                }));
+                    return { ...item, subcategories: item.subcategories ? apply(item.subcategories) : item.subcategories };
+                });
+                setL1List(prev => apply(prev));
+                setPath(prev => prev.map(n => n.id === selectedL1?.id ? { ...n, subcategories: (n.subcategories || []).filter(i => i.id !== deleteId) } : n));
                 if (selectedL2?.id === deleteId) setSelectedL2(null)
             } else if (deleteType === 'L3') {
                 console.log("Deleting L3 Material. ID:", deleteId);
@@ -677,7 +763,8 @@ export default function MaterialDashboard() {
                 title: item.title,
                 file_url: item.file_url || '',
                 description: item.description || '',
-                is_premium: Boolean(item.is_premium)
+                is_premium: Boolean(item.is_premium),
+                resource_type: item.resource_type || 'NOTES'
             })
             setIsAddingL3(true)
         } else {
@@ -718,8 +805,19 @@ export default function MaterialDashboard() {
 
             {/* Breadcrumb / Top Bar */}
             <div className="flex items-center justify-between px-6 py-4">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500">
-                    <span className="text-gray-900">Materials</span>
+                <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500 flex-wrap">
+                    <button className="text-gray-900 hover:text-[#387cae] font-semibold" onClick={() => drillTo(-1)}>Study Materials</button>
+                    {path.map((node, idx) => (
+                        <span key={node.id} className="flex items-center gap-1.5">
+                            <ChevronRight size={12} />
+                            <button
+                                className={`px-2 py-0.5 rounded transition-colors ${idx === path.length - 1 && !selectedL1 ? 'bg-blue-50 text-blue-700 font-bold' : 'hover:bg-gray-100 text-gray-600'}`}
+                                onClick={() => drillTo(idx)}
+                            >
+                                {node.title}
+                            </button>
+                        </span>
+                    ))}
                     {selectedL1 && (
                         <>
                             <ChevronRight size={12} />
@@ -737,6 +835,7 @@ export default function MaterialDashboard() {
                         </>
                     )}
                 </div>
+                <p className="text-[10px] text-gray-400 hidden md:block">Tip: structure as Level → Course → Semester/Year → Subject, then add materials.</p>
             </div>
 
             <DndContext
@@ -748,16 +847,18 @@ export default function MaterialDashboard() {
                 {/* Main 3-Column Content */}
                 <div className="flex-1 flex gap-4 px-6 pb-6 overflow-hidden">
 
-                    {/* Column 1 — Classes */}
+                    {/* Column 1 — Levels / current scope */}
                     <div className="flex-1 flex flex-col min-w-[300px] bg-[#f8fafc] rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
                         <div className="p-4 border-b border-gray-100">
                             <div className="flex items-center justify-between mb-1">
-                                <h3 className="text-[#387cae] font-extrabold text-sm uppercase tracking-wider">Classes</h3>
+                                <h3 className="text-[#387cae] font-extrabold text-sm uppercase tracking-wider">{pathTitle || 'Levels'}</h3>
                                 <span className="px-2 py-0.5 rounded-full bg-[#387cae]/10 text-[#387cae] text-[10px] font-bold">
-                                    {l1List.length}
+                                    {currentRoots.length}
                                 </span>
                             </div>
-                            <p className="text-[10px] text-gray-400 font-medium">Level 1 Hierarchy</p>
+                            <p className="text-[10px] text-gray-400 font-medium">
+                                {path.length === 0 ? 'Level 1 (SLC, +2, Bachelor, Master...)' : `Inside "${pathTitle}" — add courses/semesters/years`}
+                            </p>
                         </div>
 
                         <div className="flex-1 overflow-y-auto p-4 custom-scrollbar" onMouseEnter={() => setActiveType('L1')}>
@@ -766,22 +867,33 @@ export default function MaterialDashboard() {
                                     <div key={i} className="mb-3"><Skeleton height={48} borderRadius={12} /></div>
                                 ))
                             ) : (
-                                <SortableContext items={l1List.map(i => i.id)} strategy={verticalListSortingStrategy}>
-                                    {l1List.map(item => (
-                                        <SortableItem
-                                            key={item.id}
-                                            id={item.id}
-                                            item={item}
-                                            type="L1"
-                                            isSelected={selectedL1?.id === item.id}
-                                            isEditingInline={editingInlineId === item.id}
-                                            onSaveInline={(id, val) => updateTitle(id, val, 'L1')}
-                                            onCancelInline={() => setEditingInlineId(null)}
-                                            onClick={handleL1Click}
-                                            onEdit={(i) => handleEdit(i, 'L1')}
-                                            onDelete={(id) => { setDeleteId(id); setDeleteType('L1'); }}
-                                            accentColor="#387cae"
-                                        />
+                                <SortableContext items={currentRoots.map(i => i.id)} strategy={verticalListSortingStrategy}>
+                                    {currentRoots.map(item => (
+                                        <div key={item.id} className="group relative">
+                                            <SortableItem
+                                                id={item.id}
+                                                item={item}
+                                                type="L1"
+                                                isSelected={selectedL1?.id === item.id}
+                                                isEditingInline={editingInlineId === item.id}
+                                                onSaveInline={(id, val) => updateTitle(id, val, 'L1')}
+                                                onCancelInline={() => setEditingInlineId(null)}
+                                                onClick={handleL1Click}
+                                                onEdit={(i) => handleEdit(i, 'L1')}
+                                                onDelete={(id) => { setDeleteId(id); setDeleteType('L1'); }}
+                                                accentColor="#387cae"
+                                            />
+                                            {/* Drill-in button to manage deeper levels (courses/semesters/years) */}
+                                            {editingInlineId !== item.id && (
+                                                <button
+                                                    onClick={(e) => { e.stopPropagation(); drillInto(item); }}
+                                                    className="absolute right-10 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity text-[10px] font-bold text-[#387cae] bg-blue-50 hover:bg-blue-100 border border-blue-100 px-2 py-1 rounded-md"
+                                                    title="Open to manage its sub-categories (courses/semesters/years)"
+                                                >
+                                                    Open →
+                                                </button>
+                                            )}
+                                        </div>
                                     ))}
                                 </SortableContext>
                             )}
@@ -791,7 +903,7 @@ export default function MaterialDashboard() {
                                     <input
                                         autoFocus
                                         className="w-full px-3 py-2 text-sm outline-none bg-transparent"
-                                        placeholder="Class name..."
+                                        placeholder={path.length === 0 ? "Level name (e.g. Bachelor, +2)..." : "Name (e.g. BSc CSIT, 1st Semester)..."}
                                         value={inlineInput}
                                         onChange={(e) => setInlineInput(e.target.value)}
                                         onKeyDown={(e) => {
@@ -809,17 +921,17 @@ export default function MaterialDashboard() {
                                     onClick={() => { setIsAddingL1(true); setIsAddingL2(false); setInlineInput(''); }}
                                     className="w-full mt-2 py-3 border-2 border-dashed border-gray-200 rounded-xl flex items-center justify-center gap-2 text-gray-400 hover:border-blue-300 hover:text-blue-500 hover:bg-blue-50/50 transition-all text-sm font-medium"
                                 >
-                                    <Plus size={16} /> Add Class
+                                    <Plus size={16} /> {path.length === 0 ? 'Add Level' : 'Add Sub-category'}
                                 </button>
                             )}
                         </div>
                     </div>
 
-                    {/* Column 2 — Subjects */}
+                    {/* Column 2 — Sub-categories / Subjects */}
                     <div className={`flex-1 flex flex-col min-w-[300px] bg-[#f8fafc] rounded-2xl border border-gray-100 shadow-sm overflow-hidden transition-all duration-300 ${!selectedL1 ? 'opacity-50 grayscale pointer-events-none' : 'opacity-100'}`}>
                         <div className="p-4 border-b border-gray-100">
                             <div className="flex items-center justify-between mb-1">
-                                <h3 className="text-[#7c6ab5] font-extrabold text-sm uppercase tracking-wider">Subjects</h3>
+                                <h3 className="text-[#7c6ab5] font-extrabold text-sm uppercase tracking-wider">{path.length === 0 ? 'Courses / Subjects' : 'Semesters / Subjects'}</h3>
                                 <span className="px-2 py-0.5 rounded-full bg-[#7c6ab5]/10 text-[#7c6ab5] text-[10px] font-bold">
                                     {selectedL1?.subcategories?.length || 0}
                                 </span>
@@ -879,7 +991,7 @@ export default function MaterialDashboard() {
                                     onClick={() => { setIsAddingL2(true); setIsAddingL1(false); setInlineInput(''); }}
                                     className="w-full mt-2 py-3 border-2 border-dashed border-gray-200 rounded-xl flex items-center justify-center gap-2 text-gray-400 hover:border-violet-300 hover:text-violet-500 hover:bg-violet-50/50 transition-all text-sm font-medium"
                                 >
-                                    <Plus size={16} /> Add Subject
+                                    <Plus size={16} /> Add {path.length === 0 ? 'Course / Subject' : 'Semester / Subject'}
                                 </button>
                             )}
                         </div>
@@ -892,16 +1004,27 @@ export default function MaterialDashboard() {
                                 <h3 className="text-[#387cae] font-extrabold text-lg tracking-tight leading-none mb-1">{selectedL2?.title || 'Materials'}</h3>
                                 <p className="text-xs text-gray-400 font-medium">{materialsBySubject[selectedL2?.id]?.length || 0} files available</p>
                             </div>
-                            <button
-                                onClick={() => {
-                                    setIsAddingL3(true)
-                                    setEditingItem(null)
-                                    reset({ title: '', file_url: '', description: '', is_premium: false })
-                                }}
-                                className="flex items-center gap-2 bg-[#387cae] text-white px-4 py-2 rounded-xl text-xs font-bold hover:bg-[#2d648c] transition-all shadow-lg shadow-blue-500/10 active:scale-95"
-                            >
-                                <Plus size={16} /> Add Material
-                            </button>
+                            <div className="flex items-center gap-2">
+                                {selectedL2 && (
+                                    <button
+                                        onClick={() => drillInto(selectedL2)}
+                                        className="px-3 py-2 rounded-xl text-xs font-bold border border-gray-200 text-gray-600 hover:bg-gray-50 transition-all"
+                                        title="Open this item to add deeper sub-categories (e.g. semesters/years) under it"
+                                    >
+                                        Open as folder →
+                                    </button>
+                                )}
+                                <button
+                                    onClick={() => {
+                                        setIsAddingL3(true)
+                                        setEditingItem(null)
+                                        reset({ title: '', file_url: '', description: '', is_premium: false, resource_type: 'NOTES' })
+                                    }}
+                                    className="flex items-center gap-2 bg-[#387cae] text-white px-4 py-2 rounded-xl text-xs font-bold hover:bg-[#2d648c] transition-all shadow-lg shadow-blue-500/10 active:scale-95"
+                                >
+                                    <Plus size={16} /> Add Material
+                                </button>
+                            </div>
                         </div>
 
                         <div className="flex-1 overflow-y-auto p-6 custom-scrollbar" onMouseEnter={() => setActiveType('L3')}>
@@ -940,6 +1063,18 @@ export default function MaterialDashboard() {
                                                 className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all outline-none bg-white min-h-[80px]"
                                                 placeholder="Brief description (optional)..."
                                             />
+                                        </div>
+                                        <div>
+                                            <Label>Resource type</Label>
+                                            <select
+                                                {...register('resource_type')}
+                                                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all outline-none bg-white"
+                                            >
+                                                {RESOURCE_TYPES.map((t) => (
+                                                    <option key={t.value} value={t.value}>{t.label}</option>
+                                                ))}
+                                            </select>
+                                            <p className="text-[10px] text-gray-400 mt-1 ml-1">Use this to mark Syllabus, Chapter Notes, or Model Questions.</p>
                                         </div>
                                         <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-gray-200 bg-white">
                                             <div className="flex items-start gap-2">
