@@ -1,19 +1,16 @@
-import { getMaterialCategories } from '../../action'
+import { getMaterialHierarchy } from '../../action'
+import { findCategoryNode, findCategoryPath } from '../../utils/categoryTree'
 import MaterialsCategoryContent from './Content'
 import { notFound } from 'next/navigation'
 
 export async function generateMetadata({ params }) {
     const { id } = await params
     try {
-        const categories = await getMaterialCategories()
-        let categoryName = ''
-        
-        if (id === 'unlisted') {
-            categoryName = 'Unlisted Materials'
-        } else {
-            const category = categories.find(cat => cat.id.toString() === id)
-            if (category) categoryName = category.name
-        }
+        const hierarchy = await getMaterialHierarchy()
+        const path = id === 'unlisted' ? null : findCategoryPath(hierarchy, id)
+        const categoryName = id === 'unlisted'
+            ? 'Unlisted Materials'
+            : path?.[path.length - 1]?.title
 
         const title = categoryName ? `${categoryName} Materials | MeroUni` : 'Study Materials | MeroUni'
         const description = `Browse and download ${categoryName || 'study'} materials, notes, and resources on MeroUni.`
@@ -39,32 +36,39 @@ export async function generateMetadata({ params }) {
     }
 }
 
-export default async function MaterialsCategoryPage({ params }) {
+export default async function MaterialsCategoryPage({ params, searchParams }) {
     const { id } = await params
-    let categories = []
-    let initialCategoryName = ''
-    
+    const { tab } = await searchParams
+    const initialTab = tab === 'premium' ? 'premium' : 'free'
+
+    let hierarchy = []
     try {
-        categories = await getMaterialCategories()
-        if (id === 'unlisted') {
-            initialCategoryName = 'Unlisted'
-        } else {
-            const category = categories.find(cat => cat.id.toString() === id)
-            if (category) initialCategoryName = category.name
-        }
+        hierarchy = await getMaterialHierarchy()
     } catch (error) {
-        console.error('Error fetching categories:', error)
+        console.error('Error fetching material hierarchy:', error)
     }
 
-    if (!initialCategoryName && id !== 'unlisted') {
+    const breadcrumbs = id === 'unlisted'
+        ? [{ id: 'unlisted', title: 'Other Materials' }]
+        : findCategoryPath(hierarchy, id)
+
+    if (!breadcrumbs) {
         notFound()
     }
 
+    const current = breadcrumbs[breadcrumbs.length - 1]
+    const subcategories = id === 'unlisted'
+        ? []
+        : (findCategoryNode(hierarchy, id)?.subcategories || [])
+
     return (
-        <MaterialsCategoryContent 
-            categoryIdFromUrl={id} 
-            initialCategoryName={initialCategoryName} 
-            categories={categories} 
+        <MaterialsCategoryContent
+            key={id}
+            categoryIdFromUrl={id}
+            initialCategoryName={current.title}
+            breadcrumbs={breadcrumbs}
+            initialSubcategories={subcategories}
+            initialTab={initialTab}
         />
     )
 }
